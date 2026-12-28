@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Shop Till</title>
+<meta name="description" content="Offline sales, stock and barcode scanning">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#14110f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Shop Till">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<header><h1 id="shop">Shop Till</h1><button data-a="settings" class="hbtn">Settings</button></header>
+<main id="view"></main>
+<nav id="nav">
+<button data-tab="sell">Sell</button><button data-tab="products">Products</button><button data-tab="sales">Sales</button><button data-tab="reports">Reports</button>
+</nav>
+<dialog id="sheet"></dialog>
+<dialog id="ask"></dialog>
+<div id="scan" hidden>
+<video id="cam" playsinline muted autoplay></video><div id="frame"></div>
+<div id="scantop"><button data-a="scan-close">Done</button><button data-a="torch" id="torch" hidden>Light</button></div>
+<div id="scanbot"><p id="scanmsg" role="status">Point the camera at a barcode</p><div id="unknown"></div>
+<form id="manual"><input id="mcode" placeholder="Or type the barcode" aria-label="Type the barcode" autocomplete="off"><button>Enter</button></form></div>
+</div>
+<div id="toast" role="status"></div>
+<script src="zxing.js" defer></script><script src="app.js" defer></script>
+</body></html>
