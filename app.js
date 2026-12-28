@@ -1,0 +1,227 @@
+'use strict';
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const r2=n=>Math.round((n+Number.EPSILON)*100)/100;
+const num=v=>{const n=parseFloat(String(v??'').replace(/[,\s]/g,''));return Number.isFinite(n)?n:null};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const normCode=c=>{c=String(c??'').trim();return /^0\d{12}$/.test(c)?c.slice(1):c}; // UPC-A and EAN-13 forms match
+const METHODS=['Cash','Mobile money','Card','Credit'];
+
+/* ---------- storage ---------- */
+let db,products=[],sales=[],cfg={id:'cfg',shop:'My Shop',phone:'',currency:'UGX',footer:'Thank you for shopping with us',lastBackup:0,receipt:0};
+let cart=[],tab='sell',range='today',filter='all',q='';
+const openDB=()=>new Promise((ok,no)=>{const r=indexedDB.open('shop-till',1);
+  r.onupgradeneeded=()=>{for(const s of['products','sales','meta'])r.result.createObjectStore(s,{keyPath:'id'})};
+  r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const all=s=>new Promise((ok,no)=>{const r=db.transaction(s).objectStore(s).getAll();r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+// Everything passed here is saved together or not at all.
+const write=fn=>new Promise((ok,no)=>{const t=db.transaction(['products','sales','meta'],'readwrite');
+  t.oncomplete=()=>ok();t.onerror=t.onabort=()=>no(t.error||new Error('Not saved'));fn(s=>t.objectStore(s))});
+async function load(){products=await all('products');sales=(await all('sales')).sort((a,b)=>b.at-a.at);const m=await all('meta');cfg={...cfg,...m.find(x=>x.id==='cfg')}}
+
+const money=n=>cfg.currency+' '+r2(n).toLocaleString('en-US',{maximumFractionDigits:2});
+const when=t=>new Date(t).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+const dayKey=t=>{const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const byId=id=>products.find(p=>p.id===id);
+const byCode=c=>{c=normCode(c);return c&&products.find(p=>normCode(p.code)===c)};
+let tt;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2600)}
+function confirmBox(title,text,yes){return new Promise(ok=>{const d=$('#ask');
+  d.innerHTML=`<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="acts"><button value="no">Cancel</button><button class="main" value="yes">${esc(yes)}</button></div>`;
+  let v=false;d.onclick=e=>{if(e.target.value){v=e.target.value==='yes';d.close()}};d.onclose=()=>ok(v);d.showModal()})}
+function sheet(html){const d=$('#sheet');d.innerHTML=html;d.onclose=null;if(!d.open)d.showModal();d.scrollTop=0}
+const closeSheet=()=>$('#sheet').close();
+
+/* ---------- cart ---------- */
+const saveCart=()=>{try{localStorage.setItem('cart',JSON.stringify(cart))}catch{}};
+const lines=()=>cart.map(l=>({...l,p:byId(l.id)})).filter(l=>l.p);
+const cartTotal=()=>r2(lines().reduce((s,l)=>s+l.p.price*l.qty,0));
+function addToCart(p){const l=cart.find(x=>x.id===p.id);if(l)l.qty=r2(l.qty+1);else cart.unshift({id:p.id,qty:1});saveCart()}
+
+/* ---------- views ---------- */
+const match=p=>{const s=q.trim().toLowerCase();return !s||p.name.toLowerCase().includes(s)||String(p.code||'').includes(s)};
+const sorted=()=>[...products].sort((a,b)=>a.name.localeCompare(b.name));
+const low=p=>p.stock<=(p.min??0);
+const V={
+sell(){const ls=lines();
+ return `<button class="main wide scanbtn" data-a="scan-sell">Scan barcode</button>
+ <div class="bar"><input id="q" type="search" placeholder="Search products by name" aria-label="Search products" value="${esc(q)}" autocomplete="off"></div><div id="hits">${hits()}</div>
+ ${ls.length?`<h2>Current sale</h2>${ls.map(l=>`<div class="row"><div><b>${esc(l.p.name)}</b><small>${money(l.p.price)} each</small>${l.qty>l.p.stock?`<br><small class="bad">Only ${l.p.stock} in stock</small>`:''}</div>
+ <div><div class="qty"><button data-a="dec" data-id="${l.id}" aria-label="One less">&minus;</button><input data-qty="${l.id}" inputmode="decimal" value="${l.qty}" aria-label="Quantity"><button data-a="inc" data-id="${l.id}" aria-label="One more">+</button></div><div class="num">${money(l.p.price*l.qty)}</div></div></div>`).join('')}
+ <div class="total"><span>Total</span><strong id="total">${money(cartTotal())}</strong></div>
+ <button class="main wide" data-a="pay">Take payment</button><div class="acts"><button data-a="clear" class="danger">Clear sale</button></div>`
+ :`<div class="empty">${products.length?'Scan or search for an item to start a sale.':'No products yet. Scan your first item and you can add it on the spot.'}</div>`}`},
+products(){const list=sorted().filter(match);
+ return `<div class="bar"><button class="main" style="flex:1" data-a="new">Add product</button><button style="flex:1" data-a="scan-product">Scan</button></div>
+ <div class="bar"><input id="q" type="search" placeholder="Search name or barcode" aria-label="Search products" value="${esc(q)}" autocomplete="off"></div><div id="plist">${plist(list)}</div>`},
+sales(){const owed=sales.filter(s=>!s.voided&&s.method==='Credit'&&!s.paidAt);
+ const list=(filter==='owed'?owed:sales);
+ return `<div class="chips"><button data-f="all" aria-pressed="${filter==='all'}">All sales</button><button data-f="owed" aria-pressed="${filter==='owed'}">Unpaid credit (${owed.length})</button></div>
+ ${filter==='owed'&&owed.length?`<div class="total"><span>Customers owe you</span><strong>${money(owed.reduce((a,s)=>a+s.total,0))}</strong></div>`:''}
+ ${list.slice(0,300).map(s=>`<button class="row" data-a="receipt" data-id="${s.id}"><span><b>${s.customer?esc(s.customer):esc(s.items.map(i=>i.name).join(', ')).slice(0,80)}</b><small>#${s.no}, ${when(s.at)}, ${esc(s.method)}</small>${s.voided?'<br><small class="bad">Cancelled</small>':s.method==='Credit'?(s.paidAt?'<br><small class="good">Paid</small>':'<br><small class="bad">Not paid</small>'):''}</span><span class="num">${money(s.total)}</span></button>`).join('')||`<div class="empty">${filter==='owed'?'Nobody owes you money.':'Completed sales will appear here.'}</div>`}
+ ${list.length>300?'<p class="mute">Showing the latest 300. Export from Settings to see them all.</p>':''}`},
+reports(){
+ const d=new Date();d.setHours(0,0,0,0);const back=n=>{const x=new Date(d);x.setDate(x.getDate()-n);return x.getTime()};
+ const from={today:back(0),week:back(6),month:back(29),all:0}[range];
+ const ss=sales.filter(s=>!s.voided&&s.at>=from),rev=ss.reduce((a,s)=>a+s.total,0);
+ let cost=0,uncosted=0,uncRev=0;const top={},pay={},days={};
+ for(const s of ss){pay[s.method]=(pay[s.method]||0)+s.total;const k=dayKey(s.at);days[k]=(days[k]||0)+s.total;
+  for(const i of s.items){if(i.cost==null){uncosted++;uncRev+=i.price*i.qty}else cost+=i.cost*i.qty;const t=top[i.id]??={name:i.name,qty:0,amt:0};t.qty+=i.qty;t.amt+=i.price*i.qty}}
+ const tops=Object.values(top).sort((a,b)=>b.amt-a.amt).slice(0,10),lows=sorted().filter(low);
+ const dk=Object.keys(days).sort().slice(-30),mx=Math.max(...Object.values(days),1);
+ return `<div class="chips">${[['today','Today'],['week','7 days'],['month','30 days'],['all','All']].map(([k,l])=>`<button data-r="${k}" aria-pressed="${range===k}">${l}</button>`).join('')}</div>
+ <div class="hero">Total sales<strong>${money(rev)}</strong>${ss.length} ${ss.length===1?'sale':'sales'}</div>
+ <div class="facts"><div><small>Profit</small><b>${money(rev-uncRev-cost)}</b></div><div><small>Average sale</small><b>${money(ss.length?rev/ss.length:0)}</b></div>
+ ${METHODS.filter(m=>pay[m]).map(m=>`<div><small>${m==='Credit'?'Sold on credit':m}</small><b>${money(pay[m])}</b></div>`).join('')}
+ <div><small>Stock value at selling price</small><b>${money(products.reduce((a,p)=>a+Math.max(0,p.stock)*p.price,0))}</b></div></div>
+ ${uncosted?`<p class="bad">Profit leaves out ${uncosted} sold ${uncosted===1?'line':'lines'} with no buying price. Add buying prices in Products.</p>`:''}
+ ${dk.length>1?`<h2>Sales by day</h2>${dk.map(k=>`<div class="day"><span>${new Date(k+'T12:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'})}</span><span><i style="width:${days[k]/mx*100}%"></i></span><span class="num">${r2(days[k]).toLocaleString('en-US')}</span></div>`).join('')}`:''}
+ <h2>Best sellers</h2>${tops.map(t=>`<div class="row"><span><b>${esc(t.name)}</b><small>${r2(t.qty)} sold</small></span><span class="num">${money(t.amt)}</span></div>`).join('')||'<p class="mute">No sales in this period.</p>'}
+ <h2>Low stock</h2>${lows.map(p=>`<button class="row" data-a="edit" data-id="${p.id}"><b>${esc(p.name)}</b><span class="num bad">${p.stock} left</span></button>`).join('')||'<p class="mute">Nothing is running low.</p>'}`}
+};
+function hits(){if(!q.trim())return '';const h=sorted().filter(match).slice(0,8);
+ return h.map(p=>`<button class="row" data-a="add" data-id="${p.id}"><span><b>${esc(p.name)}</b><small>${p.stock} in stock</small></span><span class="num">${money(p.price)}</span></button>`).join('')||'<p class="mute">No product matches.</p>'}
+function plist(l){return l.slice(0,200).map(p=>`<button class="row" data-a="edit" data-id="${p.id}"><span><b>${esc(p.name)}</b><small class="${low(p)?'bad':''}">${p.stock} in stock${low(p)?', low':''}</small></span><span class="num">${money(p.price)}</span></button>`).join('')+(l.length>200?'<p class="mute">Showing the first 200. Search to find others.</p>':'')||`<div class="empty">${products.length?'No product matches.':'No products yet. Add one, or scan its barcode.'}</div>`}
+function render(){$('#shop').textContent=cfg.shop;$('#view').innerHTML=V[tab]();
+ document.querySelectorAll('nav button').forEach(b=>b.dataset.tab===tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'))}
+
+/* ---------- sheets ---------- */
+let afterSave=null;
+function productForm(p={},then=null){afterSave=then;const e=!!p.id;
+ sheet(`<h2>${e?'Edit product':'Add product'}</h2><form id="pf" data-id="${esc(p.id||'')}">
+ <label>Product name<input name="name" required value="${esc(p.name)}" autocomplete="off"></label>
+ <div class="bar" style="align-items:end"><label style="flex:1;margin:0">Barcode (optional)<input name="code" value="${esc(p.code)}" autocomplete="off"></label><button type="button" data-a="scan-field">Scan</button></div>
+ <div class="two"><label>Selling price<input name="price" required inputmode="decimal" value="${p.price??''}"></label><label>Buying price<input name="cost" inputmode="decimal" value="${p.cost??''}"></label>
+ <label>In stock<input name="stock" inputmode="decimal" value="${p.stock??''}" placeholder="0"></label><label>Warn me at<input name="min" inputmode="decimal" value="${p.min??5}"></label></div>
+ ${e?'<label>New stock received (adds to stock)<input name="recv" inputmode="decimal" placeholder="0"></label>':''}
+ <p class="bad" id="err" role="alert"></p><button class="main wide">Save product</button>
+ <div class="acts"><button type="button" data-a="close">Cancel</button>${e?`<button type="button" class="danger" data-a="del" data-id="${p.id}">Delete</button>`:''}</div></form>`)}
+async function saveProduct(f){const v=Object.fromEntries(new FormData(f)),err=m=>$('#err').textContent=m;
+ const name=v.name.trim(),code=normCode(v.code),price=num(v.price),cost=v.cost.trim()?num(v.cost):null;
+ if(!name)return err('Enter a product name.');if(price===null||price<0)return err('Enter a valid selling price.');
+ if(v.cost.trim()&&(cost===null||cost<0))return err('Enter a valid buying price, or leave it empty.');
+ const dup=byCode(code);if(dup&&dup.id!==f.dataset.id)return err(`That barcode already belongs to ${dup.name}.`);
+ const p={id:f.dataset.id||uid(),name,code,price,cost,stock:r2((num(v.stock)??0)+(num(v.recv)??0)),min:num(v.min)??0};
+ await write(s=>s('products').put(p));products=products.filter(x=>x.id!==p.id).concat(p);
+ closeSheet();const t=afterSave;afterSave=null;t?.(p);render();toast('Product saved')}
+function payForm(){const t=cartTotal();
+ sheet(`<h2>Take payment</h2><form id="pay"><div class="total" style="padding-top:0"><span>To pay</span><strong id="due">${money(t)}</strong></div>
+ <label>Payment method<select name="method">${METHODS.map(m=>`<option>${m}</option>`)}</select></label>
+ <div class="two"><label>Discount<input name="disc" inputmode="decimal" placeholder="0"></label><label id="recvL">Cash received<input name="recv" inputmode="decimal" placeholder="Exact"></label></div>
+ <label>Customer name <span id="custN">(optional)</span><input name="customer" autocomplete="off"></label>
+ <div class="total" id="chg" hidden><span>Change</span><strong></strong></div><p class="bad" id="err" role="alert"></p>
+ <button class="main wide">Complete sale</button><div class="acts"><button type="button" data-a="close">Back</button></div></form>`)}
+function payCalc(){const f=$('#pay'),t=cartTotal(),disc=num(f.disc.value)??0,due=r2(t-disc),cash=f.method.value==='Cash',rc=cash?num(f.recv.value):null;
+ $('#due').textContent=money(due);$('#recvL').hidden=!cash;$('#custN').textContent=f.method.value==='Credit'?'(required)':'(optional)';
+ $('#chg').hidden=!(rc!==null&&rc>=due);$('#chg strong').textContent=money((rc??0)-due);return{t,disc,due,rc}}
+let busy=false;
+async function complete(f){if(busy)return;const {t,disc,due,rc}=payCalc(),err=m=>$('#err').textContent=m,method=f.method.value,customer=f.customer.value.trim();
+ if(disc<0||disc>t)return err('The discount cannot be more than the total.');
+ if(rc!==null&&rc<due)return err(`The cash received is ${money(due-rc)} short.`);
+ if(method==='Credit'&&!customer)return err('Enter who is buying on credit.');
+ busy=true;try{
+ const ls=lines(),no=cfg.receipt+1;
+ const s={id:uid(),no,at:Date.now(),items:ls.map(l=>({id:l.id,name:l.p.name,qty:l.qty,price:l.p.price,cost:l.p.cost??null})),subtotal:t,discount:disc,total:due,method,customer,received:rc,change:rc===null?0:r2(rc-due),voided:false,paidAt:null};
+ const ups=ls.map(l=>({...l.p,stock:r2(l.p.stock-l.qty)})),nc={...cfg,receipt:no};
+ await write(st=>{st('sales').put(s);ups.forEach(p=>st('products').put(p));st('meta').put(nc)});
+ cfg=nc;sales.unshift(s);products=products.map(p=>ups.find(u=>u.id===p.id)||p);cart=[];saveCart();q='';render();receipt(s)
+ }catch(e){err('The sale was not saved: '+(e?.message||'storage error')+'. Try again.')}finally{busy=false}}
+function receipt(s){sheet(`<h2>${s.voided?'Cancelled sale':'Receipt'} #${s.no}</h2><b>${esc(cfg.shop)}</b>${cfg.phone?`<br><small>${esc(cfg.phone)}</small>`:''}<br><small>${new Date(s.at).toLocaleString('en-GB')}</small>${s.customer?`<br><small>Customer: ${esc(s.customer)}</small>`:''}
+ <div class="rc">${s.items.map(i=>`<div class="line"><span>${esc(i.name)}<br><small>${i.qty} × ${money(i.price)}</small></span><span class="num">${money(i.qty*i.price)}</span></div>`).join('')}</div>
+ <div class="rc">${s.discount?`<div class="line"><span>Discount</span><span class="num">${money(-s.discount)}</span></div>`:''}<div class="total" style="padding:4px 0"><span>Total</span><strong>${money(s.total)}</strong></div>
+ <div class="line"><span>${esc(s.method)}${s.method==='Credit'?(s.paidAt?', paid':', not paid'):''}</span><span>${s.received!=null?money(s.received):''}</span></div>${s.change?`<div class="line"><span>Change</span><b>${money(s.change)}</b></div>`:''}</div>
+ <div class="acts"><button class="main" data-a="close">Done</button><button data-a="share" data-id="${s.id}">Share receipt</button>
+ ${!s.voided&&s.method==='Credit'&&!s.paidAt?`<button data-a="paid" data-id="${s.id}">Mark as paid</button>`:''}${!s.voided?`<button class="danger" data-a="void" data-id="${s.id}">Cancel sale</button>`:''}</div>`)}
+const receiptText=s=>[cfg.shop,cfg.phone,`Receipt #${s.no}  ${new Date(s.at).toLocaleString('en-GB')}`,'',...s.items.map(i=>`${i.name}\n  ${i.qty} x ${money(i.price)} = ${money(i.qty*i.price)}`),'',s.discount?`Discount: ${money(s.discount)}`:null,`TOTAL: ${money(s.total)}`,`Paid by: ${s.method}`,s.method==='Credit'&&!s.paidAt?'NOT YET PAID':null,s.change?`Change: ${money(s.change)}`:null,'',cfg.footer].filter(x=>x!==null&&x!==undefined).join('\n');
+function settings(){sheet(`<h2>Settings</h2><form id="sf"><label>Shop name<input name="shop" value="${esc(cfg.shop)}"></label><div class="two"><label>Phone<input name="phone" type="tel" value="${esc(cfg.phone)}"></label><label>Currency<input name="currency" value="${esc(cfg.currency)}"></label></div>
+ <label>Message on receipts<input name="footer" value="${esc(cfg.footer)}"></label><button class="main wide">Save settings</button></form>
+ <h2 style="margin-top:28px">Backup</h2><p class="mute">Everything is stored only on this phone. If the phone is lost or its browser data is cleared, a backup is the only way to get it back. Last backup: ${cfg.lastBackup?when(cfg.lastBackup):'never'}.</p>
+ <div class="acts"><button data-a="backup">Save backup</button><button data-a="restore">Restore backup</button><button data-a="csv">Export sales (CSV)</button><button data-a="close">Close</button></div><input type="file" id="rf" accept=".json,application/json" hidden>`)}
+async function giveFile(name,type,text){const f=new File([text],name,{type});
+ if(navigator.canShare?.({files:[f]})&&/Android|iPhone|iPad/i.test(navigator.userAgent)){try{await navigator.share({files:[f]});return true}catch(e){if(e.name==='AbortError')return false}}
+ const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3);return true}
+async function restore(file){let d;try{d=JSON.parse(await file.text())}catch{return toast('That file is not a backup')}
+ const okN=n=>typeof n==='number'&&Number.isFinite(n),id=x=>typeof x==='string'&&/^[\w-]+$/.test(x);
+ if(d?.app!=='shop-till'||!Array.isArray(d.products)||!Array.isArray(d.sales)||!d.products.every(p=>id(p.id)&&typeof p.name==='string'&&okN(p.price)&&okN(p.stock))||!d.sales.every(s=>id(s.id)&&okN(s.at)&&okN(s.no)&&okN(s.total)&&Array.isArray(s.items)&&s.items.every(i=>okN(i.qty)&&okN(i.price))))return toast('That file is not a valid backup');
+ if(!await confirmBox('Replace everything?',`This backup has ${d.products.length} products and ${d.sales.length} sales. It will replace what is on this phone now.`,'Replace'))return;
+ await write(s=>{s('products').clear();s('sales').clear();d.products.forEach(p=>s('products').put(p));d.sales.forEach(x=>s('sales').put(x));s('meta').put({...cfg,...d.cfg,id:'cfg'})});
+ await load();cart=[];saveCart();closeSheet();render();toast('Backup restored')}
+const cell=v=>{let s=String(v??'');if(typeof v!=='number'&&/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+const csv=()=>'\ufeff'+[['Receipt','Date','Time','Product','Qty','Price','Line total','Sale discount','Sale total','Payment','Customer','Status'],...sales.flatMap(s=>s.items.map((i,n)=>[s.no,dayKey(s.at),new Date(s.at).toTimeString().slice(0,5),i.name,i.qty,i.price,r2(i.qty*i.price),n?'':s.discount,n?'':s.total,s.method,s.customer,s.voided?'Cancelled':s.method==='Credit'&&!s.paidAt?'Unpaid':'Paid']))].map(r=>r.map(cell).join(',')).join('\r\n');
+
+/* ---------- scanner ---------- */
+let stream=null,scanCb=null,timer=0,detector=null,zx=null,prev='',last='',lastSeen=0,session=0,actx=null;
+const canvas=document.createElement('canvas');
+function beep(ok){navigator.vibrate?.(ok?60:[60,60,60]);try{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=ok?1250:350;g.gain.value=.15;o.connect(g).connect(actx.destination);o.start();o.stop(actx.currentTime+.12)}catch{}}
+async function makeReader(){if(detector||zx)return;
+ try{if('BarcodeDetector'in window){const have=await BarcodeDetector.getSupportedFormats(),want=['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf','qr_code'].filter(f=>have.includes(f));if(want.includes('ean_13')){detector=new BarcodeDetector({formats:want});return}}}catch{}
+ const Z=window.ZXing,F=Z.BarcodeFormat;zx=new Z.MultiFormatReader();
+ zx.setHints(new Map([[Z.DecodeHintType.POSSIBLE_FORMATS,[F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E,F.CODE_128,F.CODE_39,F.ITF,F.QR_CODE]],[Z.DecodeHintType.TRY_HARDER,true]]))}
+async function decode(){
+ if(detector){try{return (await detector.detect(canvas))[0]?.rawValue}catch{detector=null;zx=null;delete window.BarcodeDetector;await makeReader()}}
+ try{const Z=window.ZXing;return zx.decodeWithState(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas)))).getText()}catch{return null}}
+async function openScan(cb){scanCb=cb;const me=++session;prev=last='';$('#unknown').innerHTML='';$('#scanmsg').textContent='Starting the camera…';$('#torch').hidden=true;
+ // A modal dialog sits above everything, so hide it while the camera is open.
+ const d=$('#sheet');$('#scan').dataset.back=d.open?'1':'';if(d.open)d.close();
+ $('#scan').hidden=false;
+ try{actx??=new(window.AudioContext||window.webkitAudioContext)();actx.resume()}catch{}
+ try{if(!navigator.mediaDevices?.getUserMedia)throw{name:'Insecure'};
+  await makeReader();
+  const st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+  if(me!==session){st.getTracks().forEach(t=>t.stop());return}
+  stream=st;const v=$('#cam');v.srcObject=st;await v.play();
+  const tr=st.getVideoTracks()[0],cap=tr.getCapabilities?.()||{};$('#torch').hidden=!cap.torch;
+  if(cap.focusMode?.includes('continuous'))tr.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{});
+  $('#scanmsg').textContent='Point the camera at a barcode';loop(me)
+ }catch(e){if(me!==session)return;$('#scanmsg').textContent=e.name==='NotAllowedError'?'Camera access is blocked. Allow the camera for this app in your browser or phone settings, or type the barcode below.':e.name==='NotFoundError'?'No camera found. Type the barcode below.':'The camera could not start. Type the barcode below.'}}
+async function loop(me){if(me!==session)return;const v=$('#cam');
+ if(v.readyState>=2&&v.videoWidth){const w=v.videoWidth,h=v.videoHeight,cw=v.clientWidth,ch=v.clientHeight,k=Math.max(cw/w,ch/h);
+  // Read the part of the picture around the on-screen frame.
+  const sw=Math.min(w,cw/k),sh=Math.min(h,ch*.4/k),sx=(w-sw)/2,sy=Math.max(0,(h-ch/k)/2+ch*.21/k);
+  const z=Math.min(1,1000/sw);canvas.width=sw*z;canvas.height=sh*z;canvas.getContext('2d',{willReadFrequently:true}).drawImage(v,sx,sy,sw,sh,0,0,canvas.width,canvas.height);
+  const c=await decode();if(me!==session)return;const now=Date.now();
+  if(c){if(c===last&&now-lastSeen<1500)lastSeen=now;else if(c===prev){last=c;lastSeen=now;prev='';got(c)}else prev=c}}
+ if(me===session)timer=setTimeout(()=>loop(me),90)}
+function got(c){const s=$('#scan');s.classList.add('hit');setTimeout(()=>s.classList.remove('hit'),350);scanCb?.(normCode(c))}
+function closeScan(){session++;clearTimeout(timer);stream?.getTracks().forEach(t=>t.stop());stream=null;$('#cam').srcObject=null;$('#scan').hidden=true;scanCb=null;if($('#scan').dataset.back){$('#scan').dataset.back='';$('#sheet').showModal()}}
+function scanSell(){openScan(c=>{const p=byCode(c);$('#unknown').innerHTML='';
+ if(p){addToCart(p);beep(true);const l=cart.find(x=>x.id===p.id);$('#scanmsg').textContent=`${p.name} × ${l.qty}. Total ${money(cartTotal())}`;render()}
+ else{beep(false);$('#scanmsg').textContent=`${c} is not in your products yet`;const b=document.createElement('button');b.textContent='Add this product';b.onclick=()=>{closeScan();productForm({code:c},p=>{addToCart(p)})};$('#unknown').append(b)}})}
+
+/* ---------- events ---------- */
+const A={
+ settings,close:closeSheet,'scan-sell':scanSell,'scan-close':closeScan,pay:payForm,
+ 'scan-product'(){openScan(c=>{beep(true);closeScan();const p=byCode(c);productForm(p||{code:c})})},
+ 'scan-field'(){openScan(c=>{beep(true);closeScan();$('#pf').code.value=c})},
+ async torch(e){const t=stream?.getVideoTracks()[0];e.on=!e.on;try{await t.applyConstraints({advanced:[{torch:e.on}]})}catch{}},
+ add(e){const p=byId(e.dataset.id);addToCart(p);q='';render();toast(p.name+' added')},
+ inc(e){cart.find(l=>l.id===e.dataset.id).qty++;saveCart();render()},
+ dec(e){const l=cart.find(l=>l.id===e.dataset.id);l.qty=r2(l.qty-1);if(l.qty<=0)cart=cart.filter(x=>x!==l);saveCart();render()},
+ async clear(){if(await confirmBox('Clear this sale?','All items will be removed from the current sale.','Clear')){cart=[];saveCart();render()}},
+ new(){productForm()},edit(e){productForm(byId(e.dataset.id))},
+ async del(e){const p=byId(e.dataset.id);if(!await confirmBox('Delete product?',`${p.name} will be removed. Past sales stay in your records.`,'Delete'))return;await write(s=>s('products').delete(p.id));products=products.filter(x=>x!==p);cart=cart.filter(l=>l.id!==p.id);saveCart();closeSheet();render()},
+ receipt(e){receipt(sales.find(s=>s.id===e.dataset.id))},
+ async share(e){const text=receiptText(sales.find(s=>s.id===e.dataset.id));try{if(navigator.share)await navigator.share({text});else{await navigator.clipboard.writeText(text);toast('Receipt copied')}}catch(x){if(x.name!=='AbortError')toast('Could not share the receipt')}},
+ async paid(e){const i=sales.findIndex(s=>s.id===e.dataset.id),n={...sales[i],paidAt:Date.now()};await write(s=>s('sales').put(n));sales[i]=n;render();receipt(n);toast('Marked as paid')},
+ async void(e){const i=sales.findIndex(s=>s.id===e.dataset.id),o=sales[i];if(o.voided||!await confirmBox('Cancel this sale?','The items go back into stock and the sale leaves your reports.','Cancel sale'))return;
+  const n={...o,voided:true},ups=products.filter(p=>o.items.some(x=>x.id===p.id)).map(p=>({...p,stock:r2(p.stock+o.items.filter(x=>x.id===p.id).reduce((a,x)=>a+x.qty,0))}));
+  await write(s=>{s('sales').put(n);ups.forEach(p=>s('products').put(p))});sales[i]=n;products=products.map(p=>ups.find(u=>u.id===p.id)||p);render();receipt(n)},
+ async backup(){const ok=await giveFile(`shop-backup-${dayKey(Date.now())}.json`,'application/json',JSON.stringify({app:'shop-till',v:1,at:Date.now(),cfg,products,sales}));if(ok){cfg={...cfg,lastBackup:Date.now()};await write(s=>s('meta').put(cfg));settings()}},
+ restore(){$('#rf').click()},
+ csv(){giveFile(`sales-${dayKey(Date.now())}.csv`,'text/csv',csv())}
+};
+const oops=e=>toast('Not saved: '+(e?.message||'storage error'));
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.tab){tab=b.dataset.tab;q='';render();scrollTo(0,0)}else if(b.dataset.r){range=b.dataset.r;render()}else if(b.dataset.f){filter=b.dataset.f;render()}
+ else if(A[b.dataset.a])Promise.resolve(A[b.dataset.a](b)).catch(oops)});
+document.addEventListener('submit',e=>{e.preventDefault();const f=e.target;
+ if(f.id==='pf')saveProduct(f).catch(oops);if(f.id==='pay')complete(f);
+ if(f.id==='sf'){cfg={...cfg,...Object.fromEntries(new FormData(f))};cfg.shop=cfg.shop.trim()||'My Shop';cfg.currency=cfg.currency.trim()||'UGX';write(s=>s('meta').put(cfg)).then(()=>{closeSheet();render();toast('Settings saved')}).catch(oops)}
+ if(f.id==='manual'){const c=$('#mcode').value.trim();if(c){$('#mcode').value='';got(c)}}});
+document.addEventListener('input',e=>{if(e.target.id==='q'){q=e.target.value;if(tab==='sell')$('#hits').innerHTML=hits();else $('#plist').innerHTML=plist(sorted().filter(match))}if(e.target.form?.id==='pay')payCalc()});
+document.addEventListener('change',e=>{const id=e.target.dataset?.qty;if(id){const n=num(e.target.value),l=cart.find(x=>x.id===id);if(n!==null&&n>0)l.qty=r2(n);else if(n===0)cart=cart.filter(x=>x!==l);saveCart();render()}
+ if(e.target.id==='rf'&&e.target.files[0])restore(e.target.files[0]).catch(oops)});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&!$('#scan').hidden)closeScan()});
+
+(async()=>{try{db=await openDB();await load();try{cart=(JSON.parse(localStorage.getItem('cart'))||[]).filter(l=>byId(l.id))}catch{}render();navigator.storage?.persist?.()}
+ catch(e){$('#view').innerHTML='<p class="bad">This browser is not letting the app store data. Turn off private browsing and open it again.</p>'}
+ if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})})();
