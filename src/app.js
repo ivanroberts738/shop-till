@@ -8,7 +8,7 @@ const normCode=c=>{c=String(c??'').trim();return /^0\d{12}$/.test(c)?c.slice(1):
 const METHODS=['Cash','Mobile money','Card','Credit'];
 
 /* ---------- storage ---------- */
-let db,products=[],sales=[],cfg={id:'cfg',shop:'My Shop',phone:'',currency:'UGX',footer:'Thank you for shopping with us',lastBackup:0,receipt:0};
+let db,products=[],sales=[],cfg={id:'cfg',shop:'My Shop',phone:'',currency:'UGX',footer:'Thank you for shopping with us',lastBackup:0,receipt:0,printer:'phone',paper:'58'};
 let cart=[],tab='sell',range='today',filter='all',q='';
 const openDB=()=>new Promise((ok,no)=>{const r=indexedDB.open('shop-till',1);
   r.onupgradeneeded=()=>{for(const s of['products','sales','meta'])r.result.createObjectStore(s,{keyPath:'id'})};
@@ -24,7 +24,7 @@ const when=t=>new Date(t).toLocaleString('en-GB',{day:'numeric',month:'short',ho
 const dayKey=t=>{const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const byId=id=>products.find(p=>p.id===id);
 const byCode=c=>{c=normCode(c);return c&&products.find(p=>normCode(p.code)===c)};
-let tt;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2600)}
+let tt;function toast(m){const t=$('#toast');t.textContent=m;try{t.hidePopover();t.showPopover()}catch{}t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),Math.max(2600,m.length*60))}
 function confirmBox(title,text,yes){return new Promise(ok=>{const d=$('#ask');
   d.innerHTML=`<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="acts"><button value="no">Cancel</button><button class="main" value="yes">${esc(yes)}</button></div>`;
   let v=false;d.onclick=e=>{if(e.target.value){v=e.target.value==='yes';d.close()}};d.onclose=()=>ok(v);d.showModal()})}
@@ -129,11 +129,13 @@ function receipt(s){sheet(`<h2>${s.voided?'Cancelled sale':'Receipt'} #${s.no}</
  <div class="rc">${s.items.map(i=>`<div class="line"><span>${esc(i.name)}<br><small>${i.qty} × ${money(i.price)}</small></span><span class="num">${money(i.qty*i.price)}</span></div>`).join('')}</div>
  <div class="rc">${s.discount?`<div class="line"><span>Discount</span><span class="num">${money(-s.discount)}</span></div>`:''}<div class="total" style="padding:4px 0"><span>Total</span><strong>${money(s.total)}</strong></div>
  <div class="line"><span>${esc(s.method)}${s.method==='Credit'?(s.paidAt?', paid':', not paid'):''}</span><span>${s.received!=null?money(s.received):''}</span></div>${s.change?`<div class="line"><span>Change</span><b>${money(s.change)}</b></div>`:''}</div>
- <div class="acts"><button class="main" data-a="close">Done</button><button data-a="share" data-id="${s.id}">Share receipt</button>
+ <div class="acts"><button class="main" data-a="close">Done</button><button data-a="print" data-id="${s.id}">Print receipt</button><button data-a="share" data-id="${s.id}">Share receipt</button>
  ${!s.voided&&s.method==='Credit'&&!s.paidAt?`<button data-a="paid" data-id="${s.id}">Mark as paid</button>`:''}${!s.voided?`<button class="danger" data-a="void" data-id="${s.id}">Cancel sale</button>`:''}</div>`)}
 const receiptText=s=>[cfg.shop,cfg.phone,`Receipt #${s.no}  ${new Date(s.at).toLocaleString('en-GB')}`,'',...s.items.map(i=>`${i.name}\n  ${i.qty} x ${money(i.price)} = ${money(i.qty*i.price)}`),'',s.discount?`Discount: ${money(s.discount)}`:null,`TOTAL: ${money(s.total)}`,`Paid by: ${s.method}`,s.method==='Credit'&&!s.paidAt?'NOT YET PAID':null,s.change?`Change: ${money(s.change)}`:null,'',cfg.footer].filter(x=>x!==null&&x!==undefined).join('\n');
 function settings(){sheet(`<h2>Settings</h2><form id="sf"><label>Shop name<input name="shop" value="${esc(cfg.shop)}"></label><div class="two"><label>Phone<input name="phone" type="tel" value="${esc(cfg.phone)}"></label><label>Currency<input name="currency" value="${esc(cfg.currency)}"></label></div>
- <label>Message on receipts<input name="footer" value="${esc(cfg.footer)}"></label><button class="main wide">Save settings</button></form>
+ <label>Message on receipts<input name="footer" value="${esc(cfg.footer)}"></label>
+ <div class="two"><label>Receipt printer<select name="printer"><option value="phone">Phone print screen</option><option value="bt"${cfg.printer==='bt'?' selected':''}>Bluetooth printer</option></select></label><label>Paper width<select name="paper"><option value="58">58 mm</option><option value="80"${paper()===80?' selected':''}>80 mm</option></select></label></div><button class="main wide">Save settings</button></form>
+ <div class="acts"><button data-a="testprint">Print a test receipt</button></div>
  <h2 style="margin-top:28px">Backup</h2><p class="mute">Everything is stored only on this phone. If the phone is lost or its browser data is cleared, a backup is the only way to get it back. Last backup: ${cfg.lastBackup?when(cfg.lastBackup):'never'}.</p>
  <div class="acts"><button data-a="backup">Save backup</button><button data-a="restore">Restore backup</button><button data-a="csv">Export sales (CSV)</button><button data-a="close">Close</button></div><input type="file" id="rf" accept=".json,application/json" hidden>`)}
 async function giveFile(name,type,text){const f=new File([text],name,{type});
@@ -147,6 +149,48 @@ async function restore(file){let d;try{d=JSON.parse(await file.text())}catch{ret
  await load();cart=[];saveCart();closeSheet();render();toast('Backup restored')}
 const cell=v=>{let s=String(v??'');if(typeof v!=='number'&&/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
 const csv=()=>'\ufeff'+[['Receipt','Date','Time','Product','Qty','Price','Line total','Sale discount','Sale total','Payment','Customer','Status'],...sales.flatMap(s=>s.items.map((i,n)=>[s.no,dayKey(s.at),new Date(s.at).toTimeString().slice(0,5),i.name,i.qty,i.price,r2(i.qty*i.price),n?'':s.discount,n?'':s.total,s.method,s.customer,s.voided?'Cancelled':s.method==='Credit'&&!s.paidAt?'Unpaid':'Paid']))].map(r=>r.map(cell).join(',')).join('\r\n');
+
+/* ---------- printing ---------- */
+const paper=()=>Number(cfg.paper)===80?80:58;
+const amt=n=>r2(n).toLocaleString('en-US',{maximumFractionDigits:2});
+// Phone print screen: any printer the phone already knows, on receipt-width paper.
+function printPhone(s){const el=$('#print'),w=paper();
+ el.style.width=w+'mm';
+ el.innerHTML=`<h3>${esc(cfg.shop)}</h3>${cfg.phone?`<p>${esc(cfg.phone)}</p>`:''}<p>Receipt #${s.no}<br>${new Date(s.at).toLocaleString('en-GB')}</p>${s.customer?`<p>Customer: ${esc(s.customer)}</p>`:''}${s.voided?'<h3>CANCELLED</h3>':''}<hr>
+ ${s.items.map(i=>`<div>${esc(i.name)}</div><div class="line"><span>${i.qty} x ${amt(i.price)}</span><span>${amt(i.qty*i.price)}</span></div>`).join('')}<hr>
+ ${s.discount?`<div class="line"><span>Discount</span><span>-${amt(s.discount)}</span></div>`:''}<div class="line big"><span>TOTAL</span><span>${money(s.total)}</span></div>
+ <div class="line"><span>${esc(s.method)}</span><span>${s.received!=null?amt(s.received):s.method==='Credit'?(s.paidAt?'Paid':'NOT PAID'):''}</span></div>${s.change?`<div class="line"><span>Change</span><span>${amt(s.change)}</span></div>`:''}<hr><p>${esc(cfg.footer)}</p>`;
+ const h=Math.ceil(el.offsetHeight*25.4/96)+4;
+ $('#pagesize').textContent=`@page{size:${w}mm ${Math.max(h,w+1)}mm;margin:0}`;
+ window.print()}
+// Bluetooth printer: plain ESC/POS text, the language nearly all small receipt printers use.
+function escpos(s){const W=paper()===80?48:32,out=[];
+ const plain=t=>String(t).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-').replace(/[^\x20-\x7e]/g,'?');
+ const cmd=(...b)=>out.push(...b),raw=t=>{for(const c of t)out.push(c.charCodeAt(0));out.push(10)};
+ const wrap=(t,w=W)=>{let l='';for(let x of plain(t).split(/\s+/).filter(Boolean)){while(x.length>w){if(l){raw(l);l=''}raw(x.slice(0,w));x=x.slice(w)}if(l&&l.length+1+x.length>w){raw(l);l=x}else l=l?l+' '+x:x}if(l)raw(l)};
+ const pair=(a,b)=>{a=plain(a);b=plain(b);if(a.length+b.length+1>W){wrap(a);raw(b.padStart(W))}else raw(a+' '.repeat(W-a.length-b.length)+b)};
+ const rule=()=>raw('-'.repeat(W));
+ cmd(27,64,27,97,1,27,69,1,29,33,1);wrap(cfg.shop);cmd(29,33,0,27,69,0);if(cfg.phone)wrap(cfg.phone);
+ raw('Receipt #'+s.no);raw(plain(new Date(s.at).toLocaleString('en-GB')));if(s.customer)wrap('Customer: '+s.customer);if(s.voided)raw('*** CANCELLED ***');
+ cmd(27,97,0);rule();for(const i of s.items){wrap(i.name);pair(`  ${i.qty} x ${amt(i.price)}`,amt(i.qty*i.price))}rule();
+ if(s.discount)pair('Discount','-'+amt(s.discount));cmd(27,69,1,29,33,1);pair('TOTAL',money(s.total));cmd(29,33,0,27,69,0);
+ pair(s.method,s.received!=null?amt(s.received):s.method==='Credit'?(s.paidAt?'Paid':'NOT PAID'):'');if(s.change)pair('Change',amt(s.change));
+ rule();cmd(27,97,1);wrap(cfg.footer);cmd(27,97,0,10,10,10,10);return new Uint8Array(out)}
+const BT=['000018f0-0000-1000-8000-00805f9b34fb','0000ff00-0000-1000-8000-00805f9b34fb','0000ffe0-0000-1000-8000-00805f9b34fb','0000fee7-0000-1000-8000-00805f9b34fb','0000ae30-0000-1000-8000-00805f9b34fb','49535343-fe7d-4ae5-8fa9-9fafd205e455','e7810a71-73ae-499d-8c15-faa9aef0c3f2','6e400001-b5a3-f393-e0a9-e50e24dcca9e'];
+let btDev=null,btChar=null,printing=false;
+async function btConnect(){if(btChar&&btDev?.gatt.connected)return btChar;btChar=null;
+ btDev??=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:BT});
+ try{const g=await btDev.gatt.connect();
+  for(const sv of await g.getPrimaryServices())for(const c of await sv.getCharacteristics())if(c.properties.write||c.properties.writeWithoutResponse)return btChar=c;
+  throw 0}catch{try{btDev.gatt.disconnect()}catch{}btDev=null;throw new Error('Could not connect to that printer. Check it is on and nearby. If it keeps failing, choose Phone print screen in Settings.')}}
+async function printBT(s){if(!navigator.bluetooth)throw new Error('This browser cannot use Bluetooth printers. Choose Phone print screen in Settings.');
+ const c=await btConnect(),d=escpos(s);let size=180;toast('Printing…');
+ for(let i=0;i<d.length;){const part=d.slice(i,i+size);
+  try{if(c.properties.write)await c.writeValueWithResponse(part);else{await c.writeValueWithoutResponse(part);await new Promise(r=>setTimeout(r,30))}i+=part.length}
+  catch(e){if(size>20&&btDev?.gatt.connected)size=20;else{btChar=null;throw new Error('The printer stopped responding. Check paper and power, then print again.')}}}
+ toast('Sent to printer')}
+async function printReceipt(s){if(printing)return;printing=true;
+ try{if(cfg.printer==='bt')await printBT(s);else printPhone(s)}catch(e){if(e?.name!=='NotFoundError')toast(e?.message||'Could not print')}finally{printing=false}}
 
 /* ---------- scanner ---------- */
 let stream=null,scanCb=null,timer=0,detector=null,zx=null,prev='',last='',lastSeen=0,session=0,actx=null;
@@ -201,6 +245,9 @@ const A={
  async del(e){const p=byId(e.dataset.id);if(!await confirmBox('Delete product?',`${p.name} will be removed. Past sales stay in your records.`,'Delete'))return;await write(s=>s('products').delete(p.id));products=products.filter(x=>x!==p);cart=cart.filter(l=>l.id!==p.id);saveCart();closeSheet();render()},
  receipt(e){receipt(sales.find(s=>s.id===e.dataset.id))},
  async share(e){const text=receiptText(sales.find(s=>s.id===e.dataset.id));try{if(navigator.share)await navigator.share({text});else{await navigator.clipboard.writeText(text);toast('Receipt copied')}}catch(x){if(x.name!=='AbortError')toast('Could not share the receipt')}},
+ print(e){return printReceipt(sales.find(s=>s.id===e.dataset.id))},
+ testprint(){const f=new FormData($('#sf'));cfg={...cfg,printer:f.get('printer'),paper:f.get('paper')};write(s=>s('meta').put(cfg)).catch(oops);
+  return printReceipt({no:0,at:Date.now(),items:[{name:'Test item',qty:2,price:1500}],discount:0,total:3000,method:'Cash',received:5000,change:2000})},
  async paid(e){const i=sales.findIndex(s=>s.id===e.dataset.id),n={...sales[i],paidAt:Date.now()};await write(s=>s('sales').put(n));sales[i]=n;render();receipt(n);toast('Marked as paid')},
  async void(e){const i=sales.findIndex(s=>s.id===e.dataset.id),o=sales[i];if(o.voided||!await confirmBox('Cancel this sale?','The items go back into stock and the sale leaves your reports.','Cancel sale'))return;
   const n={...o,voided:true},ups=products.filter(p=>o.items.some(x=>x.id===p.id)).map(p=>({...p,stock:r2(p.stock+o.items.filter(x=>x.id===p.id).reduce((a,x)=>a+x.qty,0))}));
