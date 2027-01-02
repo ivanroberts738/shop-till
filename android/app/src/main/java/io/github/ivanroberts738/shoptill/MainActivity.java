@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothSocket;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -268,6 +269,18 @@ public class MainActivity extends Activity {
 
     /** What the web page can call. */
     private class Bridge {
+        /** Matches the bars at the top and bottom of the phone to the chosen theme. */
+        @JavascriptInterface
+        public void barColor(String hex) {
+            runOnUiThread(() -> {
+                try {
+                    int c = Color.parseColor(hex);
+                    getWindow().setStatusBarColor(c);
+                    getWindow().setNavigationBarColor(c);
+                } catch (IllegalArgumentException ignored) { }
+            });
+        }
+
         /** Keeps the totals and choices that notifications need while the app is closed. */
         @JavascriptInterface
         public void sync(String json) {

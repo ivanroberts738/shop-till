@@ -16,7 +16,7 @@ window.nativeDone=(id,good,v)=>{const w=waiting[id];delete waiting[id];if(w)good
 window.appBack=()=>{if(!$('#scan').hidden){closeScan();return true}for(const d of['#ask','#sheet'])if($(d).open){$(d).close();return true}if(tab!=='sell'){tab='sell';q='';render();return true}return false};
 
 /* ---------- storage ---------- */
-let db,products=[],sales=[],cfg={id:'cfg',shop:'My Shop',phone:'',currency:'UGX',footer:'Thank you for shopping with us',lastBackup:0,receipt:0,printer:'phone',paper:'58',nStock:true,nDaily:true,nRemind:true,nUpdate:true,nTime:'20:00'};
+let db,products=[],sales=[],cfg={id:'cfg',shop:'My Shop',phone:'',currency:'UGX',footer:'Thank you for shopping with us',lastBackup:0,receipt:0,printer:'phone',paper:'58',nStock:true,nDaily:true,nRemind:true,nUpdate:true,nTime:'20:00',theme:'orange',mode:'auto'};
 let notes=[];
 let cart=[],tab='sell',range='today',filter='all',q='';
 const openDB=()=>new Promise((ok,no)=>{const r=indexedDB.open('shop-till',1);
@@ -41,6 +41,25 @@ function confirmBox(title,text,yes){return new Promise(ok=>{const d=$('#ask');
   let v=false;d.onclick=e=>{if(e.target.value){v=e.target.value==='yes';d.close()}};d.onclose=()=>ok(v);d.showModal()})}
 function sheet(html){const d=$('#sheet');d.innerHTML=html;d.onclose=null;if(!d.open)d.showModal();d.scrollTop=0}
 const closeSheet=()=>$('#sheet').close();
+
+/* ---------- theme ---------- */
+// name, main colour (white text must be readable on it), top bar colour
+const THEMES={orange:['Orange','#cf3608','#14110f'],blue:['Blue','#1457d9','#0b2a66'],green:['Green','#0b7a45','#063d24'],purple:['Purple','#7a2fd0','#35105f'],pink:['Pink','#c2185b','#560a28'],teal:['Teal','#0b7285','#06363f']};
+const MODES={auto:'Same as phone',light:'Light',dark:'Dark'},darkPhone=matchMedia('(prefers-color-scheme:dark)');
+function applyTheme(){const [,hot,head]=THEMES[cfg.theme]||THEMES.orange,r=document.documentElement;
+ r.style.setProperty('--hot',hot);r.style.setProperty('--head',head);r.dataset.mode=cfg.mode==='dark'||cfg.mode==='light'?cfg.mode:darkPhone.matches?'dark':'light';
+ $('meta[name=theme-color]').content=head;N?.barColor?.(head);
+ try{localStorage.setItem('look',JSON.stringify([cfg.theme,cfg.mode]))}catch{}}
+darkPhone.addEventListener('change',applyTheme);
+// The saved look is used at once, before the records have loaded.
+try{const l=JSON.parse(localStorage.getItem('look'));if(l)[cfg.theme,cfg.mode]=l}catch{}
+applyTheme();
+async function setLook(change){cfg={...cfg,...change};applyTheme();
+ document.querySelectorAll('[data-theme]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.theme===cfg.theme));
+ document.querySelectorAll('[data-mode][data-a]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===cfg.mode));
+ await write(s=>s('meta').put(cfg))}
+const themePicker=()=>`<h2>Theme</h2><div class="themes">${Object.entries(THEMES).map(([k,[n,c,h]])=>`<button data-a="theme" data-theme="${k}" aria-pressed="${cfg.theme===k}"><i style="--c:${c};--h:${h}"></i>${n}</button>`).join('')}</div>
+ <div class="chips">${Object.entries(MODES).map(([k,n])=>`<button data-a="mode" data-mode="${k}" aria-pressed="${cfg.mode===k}">${n}</button>`).join('')}</div>`;
 
 /* ---------- cart ---------- */
 const saveCart=()=>{try{localStorage.setItem('cart',JSON.stringify(cart))}catch{}};
@@ -173,7 +192,7 @@ function receipt(s){sheet(`<h2>${s.voided?'Cancelled sale':'Receipt'} #${s.no}</
  <div class="acts"><button class="main" data-a="close">Done</button><button data-a="print" data-id="${s.id}">Print receipt</button><button data-a="share" data-id="${s.id}">Share receipt</button>
  ${!s.voided&&s.method==='Credit'&&!s.paidAt?`<button data-a="paid" data-id="${s.id}">Mark as paid</button>`:''}${!s.voided?`<button class="danger" data-a="void" data-id="${s.id}">Cancel sale</button>`:''}</div>`)}
 const receiptText=s=>[cfg.shop,cfg.phone,`Receipt #${s.no}  ${new Date(s.at).toLocaleString('en-GB')}`,'',...s.items.map(i=>`${i.name}\n  ${i.qty} x ${money(i.price)} = ${money(i.qty*i.price)}`),'',s.discount?`Discount: ${money(s.discount)}`:null,`TOTAL: ${money(s.total)}`,`Paid by: ${s.method}`,s.method==='Credit'&&!s.paidAt?'NOT YET PAID':null,s.change?`Change: ${money(s.change)}`:null,'',cfg.footer].filter(x=>x!==null&&x!==undefined).join('\n');
-function settings(){sheet(`<h2>Settings</h2><form id="sf"><label>Shop name<input name="shop" value="${esc(cfg.shop)}"></label><div class="two"><label>Phone<input name="phone" type="tel" value="${esc(cfg.phone)}"></label><label>Currency<input name="currency" value="${esc(cfg.currency)}"></label></div>
+function settings(){sheet(`${themePicker()}<h2 style="margin-top:20px">Settings</h2><form id="sf"><label>Shop name<input name="shop" value="${esc(cfg.shop)}"></label><div class="two"><label>Phone<input name="phone" type="tel" value="${esc(cfg.phone)}"></label><label>Currency<input name="currency" value="${esc(cfg.currency)}"></label></div>
  <label>Message on receipts<input name="footer" value="${esc(cfg.footer)}"></label>
  <div class="two"><label>Receipt printer<select name="printer"><option value="phone">Phone print screen</option><option value="bt"${cfg.printer==='bt'?' selected':''}>Bluetooth printer</option></select></label><label>Paper width<select name="paper"><option value="58">58 mm</option><option value="80"${paper()===80?' selected':''}>80 mm</option></select></label></div>${N?`<h2>Notifications</h2><label class="check"><input type="checkbox" name="nStock"${cfg.nStock?' checked':''}>When a product is running low</label><label class="check"><input type="checkbox" name="nDaily"${cfg.nDaily?' checked':''}>Daily sales total</label><label class="check"><input type="checkbox" name="nRemind"${cfg.nRemind?' checked':''}>Monday reminders: unpaid credit and backup</label><label class="check"><input type="checkbox" name="nUpdate"${cfg.nUpdate?' checked':''}>When a new version is ready</label><label style="margin-top:8px">Time for the daily total<input type="time" name="nTime" value="${esc(cfg.nTime)}" required></label>`:''}<button class="main wide">Save settings</button></form>
  <div class="acts">${N?`<button data-a="pickprinter">${cfg.btName?'Printer: '+esc(cfg.btName):'Choose Bluetooth printer'}</button>`:''}<button data-a="testprint">Print a test receipt</button></div>
@@ -187,7 +206,7 @@ async function restore(file){let d;try{d=JSON.parse(await file.text())}catch{ret
  if(d?.app!=='shop-till'||!Array.isArray(d.products)||!Array.isArray(d.sales)||!d.products.every(p=>id(p.id)&&typeof p.name==='string'&&okN(p.price)&&okN(p.stock))||!d.sales.every(s=>id(s.id)&&okN(s.at)&&okN(s.no)&&okN(s.total)&&Array.isArray(s.items)&&s.items.every(i=>okN(i.qty)&&okN(i.price))))return toast('That file is not a valid backup');
  if(!await confirmBox('Replace everything?',`This backup has ${d.products.length} products and ${d.sales.length} sales. It will replace what is on this phone now.`,'Replace'))return;
  await write(s=>{s('products').clear();s('sales').clear();d.products.forEach(p=>s('products').put(p));d.sales.forEach(x=>s('sales').put(x));s('meta').put({...cfg,...d.cfg,id:'cfg'})});
- await load();cart=[];saveCart();closeSheet();render();toast('Backup restored')}
+ await load();applyTheme();cart=[];saveCart();closeSheet();render();toast('Backup restored')}
 const cell=v=>{let s=String(v??'');if(typeof v!=='number'&&/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
 const csv=()=>'\ufeff'+[['Receipt','Date','Time','Product','Qty','Price','Line total','Sale discount','Sale total','Payment','Customer','Status'],...sales.flatMap(s=>s.items.map((i,n)=>[s.no,dayKey(s.at),new Date(s.at).toTimeString().slice(0,5),i.name,i.qty,i.price,r2(i.qty*i.price),n?'':s.discount,n?'':s.total,s.method,s.customer,s.voided?'Cancelled':s.method==='Credit'&&!s.paidAt?'Unpaid':'Paid']))].map(r=>r.map(cell).join(',')).join('\r\n');
 
@@ -282,6 +301,7 @@ function scanSell(){openScan(c=>{const p=byCode(c);$('#unknown').innerHTML='';
 
 /* ---------- events ---------- */
 const A={
+ theme(e){return setLook({theme:e.dataset.theme})},mode(e){return setLook({mode:e.dataset.mode})},
  bell,async notifyon(){if(await notifyOn())bell()},opennote(e){openTarget(notes[e.dataset.i].target)},
  clearnotes(){notes=[];badge();saveNotes();bell()},
  settings,close:closeSheet,'scan-sell':scanSell,'scan-close':closeScan,pay:payForm,
@@ -321,7 +341,7 @@ document.addEventListener('change',e=>{const id=e.target.dataset?.qty;if(id){con
  if(e.target.id==='rf'&&e.target.files[0])restore(e.target.files[0]).catch(oops)});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(!$('#scan').hidden)closeScan()}else window.nativeWake()});
 
-(async()=>{try{db=await openDB();await load();try{cart=(JSON.parse(localStorage.getItem('cart'))||[]).filter(l=>byId(l.id))}catch{}render();navigator.storage?.persist?.();
+(async()=>{try{db=await openDB();await load();applyTheme();try{cart=(JSON.parse(localStorage.getItem('cart'))||[]).filter(l=>byId(l.id))}catch{}render();navigator.storage?.persist?.();
   if(N){nativeWake();if(N.notifyState()==='off'&&!cfg.askedNotify){cfg={...cfg,askedNotify:true};await write(s=>s('meta').put(cfg));
    if(await confirmBox('Turn on notifications?','Shop Till can tell you when stock is low, what you sold each day, and who still owes you.','Turn on'))await notifyOn()}}}
  catch(e){$('#view').innerHTML='<p class="bad">This browser is not letting the app store data. Turn off private browsing and open it again.</p>'}
