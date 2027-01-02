@@ -33,7 +33,9 @@ const when=t=>new Date(t).toLocaleString('en-GB',{day:'numeric',month:'short',ho
 const dayKey=t=>{const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const byId=id=>products.find(p=>p.id===id);
 const byCode=c=>{c=normCode(c);return c&&products.find(p=>normCode(p.code)===c)};
-let tt;function toast(m){const t=$('#toast');t.textContent=m;try{t.hidePopover();t.showPopover()}catch{}t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),Math.max(2600,m.length*60))}
+// Messages must sit above an open window. Older phones lack popovers, so there the message moves into the window.
+const toastEl=$('#toast'),canPop='popover'in HTMLElement.prototype;if(canPop)toastEl.popover='manual';
+let tt;function toast(m){const t=toastEl;t.textContent=m;if(canPop){try{t.hidePopover();t.showPopover()}catch{}}else($('#ask[open]')||$('#sheet[open]')||document.body).append(t);t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),Math.max(2600,m.length*60))}
 function confirmBox(title,text,yes){return new Promise(ok=>{const d=$('#ask');
   d.innerHTML=`<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="acts"><button value="no">Cancel</button><button class="main" value="yes">${esc(yes)}</button></div>`;
   let v=false;d.onclick=e=>{if(e.target.value){v=e.target.value==='yes';d.close()}};d.onclose=()=>ok(v);d.showModal()})}
