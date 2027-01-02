@@ -8,6 +8,6 @@ Offline sales and stock app for phones, with camera barcode scanning. All shop d
 
 ## Android app
 
-`.github/workflows/android.yml` builds `ShopTill.apk` on every push to `main` and publishes it under Releases. The app in `android/` shows the same web app from files inside the APK and adds Bluetooth printing, saving and sharing.
+`.github/workflows/android.yml` builds `ShopTill.apk` on every push to `main` and publishes it under Releases. The app in `android/` shows the same web app from files inside the APK and adds Bluetooth printing, saving, sharing and notifications. It goes online only to ask GitHub whether a newer version exists.
 
 Publishing needs one repository secret, `SIGNING_PASSWORD`, which unlocks `android/signing.p12`. Keep that password safe: without it, no future version can install over the current one.

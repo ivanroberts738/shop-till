@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.print.PrintAttributes;
 import android.print.PrintManager;
+import android.provider.Settings;
 import android.util.Base64;
 import android.util.Log;
 import android.webkit.ConsoleMessage;
@@ -41,13 +42,14 @@ public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String START = "https://" + HOST + "/assets/www/index.html";
     private static final UUID SERIAL = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
-    private static final int ASK_CAMERA = 1, ASK_BLUETOOTH = 2, PICK_FILE = 3, SAVE_FILE = 4;
+    private static final int ASK_CAMERA = 1, ASK_BLUETOOTH = 2, PICK_FILE = 3, SAVE_FILE = 4, ASK_NOTIFY = 5;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private WebView web;
     private PermissionRequest cameraRequest;
     private ValueCallback<Uri[]> fileCallback;
-    private String bluetoothCall, saveCall, saveText;
+    private String bluetoothCall, notifyCall, saveCall, saveText;
+    private volatile String openTarget = "";
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -110,6 +112,25 @@ public class MainActivity extends Activity {
         });
         web.addJavascriptInterface(new Bridge(), "ShopNative");
         web.loadUrl(START);
+
+        Notifier.makeChannels(this);
+        Alarms.schedule(this);
+        if (state == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) readTarget(getIntent());
+        if (System.currentTimeMillis() - Notifier.prefs(this).getLong("checked", 0) > 20L * 3600 * 1000)
+            worker.execute(() -> Notifier.checkUpdate(getApplicationContext()));
+    }
+
+    private void readTarget(Intent i) {
+        String t = i.getStringExtra(Notifier.OPEN);
+        openTarget = t == null ? "" : t;
+    }
+
+    /** A notification was tapped while the app was already open. */
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        readTarget(i);
+        web.evaluateJavascript("window.nativeWake&&nativeWake()", null);
     }
 
     private boolean has(String permission) {
@@ -132,6 +153,9 @@ public class MainActivity extends Activity {
         if (code == ASK_CAMERA && cameraRequest != null) {
             if (ok) allowCamera(cameraRequest); else cameraRequest.deny();
             cameraRequest = null;
+        } else if (code == ASK_NOTIFY && notifyCall != null) {
+            done(notifyCall, true, ok ? "on" : "off");
+            notifyCall = null;
         } else if (code == ASK_BLUETOOTH && bluetoothCall != null) {
             String id = bluetoothCall;
             bluetoothCall = null;
@@ -244,6 +268,64 @@ public class MainActivity extends Activity {
 
     /** What the web page can call. */
     private class Bridge {
+        /** Keeps the totals and choices that notifications need while the app is closed. */
+        @JavascriptInterface
+        public void sync(String json) {
+            Notifier.prefs(MainActivity.this).edit().putString("state", json).apply();
+            Alarms.schedule(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void notify(String channel, int number, String title, String text, String target) {
+            Notifier.show(getApplicationContext(), channel, number, title, text, target);
+        }
+
+        @JavascriptInterface
+        public String notifyState() {
+            return Notifier.allowed(MainActivity.this) ? "on" : "off";
+        }
+
+        @JavascriptInterface
+        public void askNotify(String id) {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) {
+                    notifyCall = id;
+                    requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFY);
+                } else {
+                    done(id, true, notifyState());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void notifySettings() {
+            Intent i = Build.VERSION.SDK_INT >= 26
+                    ? new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                    : new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()));
+            runOnUiThread(() -> startActivity(i));
+        }
+
+        @JavascriptInterface
+        public String takeInbox() {
+            return Notifier.takeInbox(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public String takeOpen() {
+            String t = openTarget;
+            openTarget = "";
+            return t;
+        }
+
+        @JavascriptInterface
+        public void openUpdate() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Notifier.DOWNLOAD)));
+                } catch (RuntimeException ignored) { }
+            });
+        }
+
         @JavascriptInterface
         public void share(String text) {
             runOnUiThread(() -> startActivity(Intent.createChooser(

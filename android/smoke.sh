@@ -13,6 +13,7 @@ A=io.github.ivanroberts738.shoptill
 mkdir -p screens
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb shell pm grant $A android.permission.CAMERA
+adb shell pm grant $A android.permission.POST_NOTIFICATIONS
 adb logcat -c
 adb shell svc wifi disable; adb shell svc data disable
 adb shell am start -W -n $A/.MainActivity
@@ -30,3 +31,18 @@ adb logcat -d -s ShopTill:V AndroidRuntime:E | tee screens/log.txt
 grep -q 'Point the camera at a barcode' screens/ui2.xml
 adb shell input keyevent 4; sleep 2
 adb exec-out screencap -p > screens/3-back.png
+
+# Close the app, then make the evening alarm go off: a notification must appear and open the report.
+adb shell input keyevent 3; adb shell am kill $A; sleep 2
+adb shell am broadcast -n $A/.Alarms -a shoptill.EVENING
+sleep 4
+adb shell dumpsys notification --noredact | grep -q 'No sales recorded today' && echo "Notification shown"
+adb shell cmd statusbar expand-notifications
+look 'No sales recorded today' screens/ui3.xml
+adb exec-out screencap -p > screens/4-notification.png
+B=$(grep -oE 'text="No sales recorded today"[^>]*bounds="[^"]+"' screens/ui3.xml | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | tr -c '0-9\n' ' ')
+set -- $B; adb shell input tap $((($1+$3)/2)) $((($2+$4)/2))
+look 'Total sales' screens/ui4.xml
+adb exec-out screencap -p > screens/5-report.png
+adb shell dumpsys alarm | grep -c "shoptill" | sed 's/^/Alarm lines: /'
+! adb logcat -d -s ShopTill:E AndroidRuntime:E | grep -qE 'E ShopTill|FATAL'

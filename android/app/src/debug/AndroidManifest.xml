@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test builds only: lets the build's virtual phone trigger the reminders. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <receiver android:name=".Alarms" android:exported="true" tools:replace="android:exported" />
+    </application>
+</manifest>
