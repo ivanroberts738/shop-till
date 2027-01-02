@@ -1,4 +1,5 @@
-:root{color-scheme:light dark;--bg:light-dark(#fff,#14110f);--ink:light-dark(#14110f,#f7f3f0);--mute:light-dark(#645d58,#b3aaa4);--line:light-dark(#dedad7,#3a3430);--soft:light-dark(#f3f1ef,#221d1a);--hot:#d93a0b;--good:light-dark(#0d6b3c,#6fd19d);--bad:light-dark(#b3261e,#ff9d8f)}
+:root{color-scheme:light dark;--bg:#fff;--ink:#14110f;--mute:#645d58;--line:#dedad7;--soft:#f3f1ef;--hot:#d93a0b;--good:#0d6b3c;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#14110f;--ink:#f7f3f0;--mute:#b3aaa4;--line:#3a3430;--soft:#221d1a;--good:#6fd19d;--bad:#ff9d8f}}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,Roboto,sans-serif;padding-bottom:calc(76px + env(safe-area-inset-bottom));-webkit-tap-highlight-color:transparent}
@@ -8,7 +9,7 @@ h2{font-size:18px;margin:24px 0 8px}
 main{max-width:640px;margin:auto;padding:16px}
 button,input,select{font:inherit;color:inherit;min-height:46px;border-radius:8px}
 button{border:1px solid var(--line);background:var(--soft);padding:0 16px;font-weight:600;cursor:pointer;flex:none}
-input,select{width:100%;border:1px solid light-dark(#8d857f,#776e68);background:var(--bg);padding:0 12px}
+input,select{width:100%;border:1px solid #80776f;background:var(--bg);padding:0 12px}
 :focus-visible{outline:3px solid var(--hot);outline-offset:2px}
 .main{background:var(--hot);border-color:var(--hot);color:#fff}
 .wide{width:100%;min-height:54px;font-size:18px}
@@ -42,7 +43,7 @@ small,.mute{color:var(--mute);font-size:14px}
 .facts b{display:block;font-size:20px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .day{display:grid;grid-template-columns:62px 1fr auto;gap:8px;align-items:center;padding:4px 0;font-size:14px}
 .day i{display:block;height:18px;background:var(--hot);min-width:2px}
-dialog{border:0;background:var(--bg);color:var(--ink);padding:20px 16px calc(20px + env(safe-area-inset-bottom));width:100%;max-width:640px;max-height:92dvh;overflow:auto}
+dialog{border:0;background:var(--bg);color:var(--ink);padding:20px 16px calc(20px + env(safe-area-inset-bottom));width:100%;max-width:640px;max-height:92vh;max-height:92dvh;overflow:auto}
 #sheet{margin:auto auto 0;border-radius:16px 16px 0 0}
 #ask{margin:auto;border-radius:16px;max-width:min(400px,92vw)}
 dialog::backdrop{background:#000a}
