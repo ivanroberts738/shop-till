@@ -7,6 +7,14 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const normCode=c=>{c=String(c??'').trim();return /^0\d{12}$/.test(c)?c.slice(1):c}; // UPC-A and EAN-13 forms match
 const METHODS=['Cash','Mobile money','Card','Credit'];
 
+/* ---------- Android app ---------- */
+// Inside the APK, MainActivity.java provides ShopNative. In a browser it does not exist.
+const N=window.ShopNative,waiting={};let callNo=0;
+const native=(m,...a)=>new Promise((ok,no)=>{const id=String(++callNo);waiting[id]={ok,no};N[m](id,...a)});
+window.nativeDone=(id,good,v)=>{const w=waiting[id];delete waiting[id];if(w)good?w.ok(v):w.no(new Error(v))};
+// Back button: close what is open. Returns false when there is nothing to close.
+window.appBack=()=>{if(!$('#scan').hidden){closeScan();return true}for(const d of['#ask','#sheet'])if($(d).open){$(d).close();return true}if(tab!=='sell'){tab='sell';q='';render();return true}return false};
+
 /* ---------- storage ---------- */
 let db,products=[],sales=[],cfg={id:'cfg',shop:'My Shop',phone:'',currency:'UGX',footer:'Thank you for shopping with us',lastBackup:0,receipt:0,printer:'phone',paper:'58'};
 let cart=[],tab='sell',range='today',filter='all',q='';
@@ -135,10 +143,10 @@ const receiptText=s=>[cfg.shop,cfg.phone,`Receipt #${s.no}  ${new Date(s.at).toL
 function settings(){sheet(`<h2>Settings</h2><form id="sf"><label>Shop name<input name="shop" value="${esc(cfg.shop)}"></label><div class="two"><label>Phone<input name="phone" type="tel" value="${esc(cfg.phone)}"></label><label>Currency<input name="currency" value="${esc(cfg.currency)}"></label></div>
  <label>Message on receipts<input name="footer" value="${esc(cfg.footer)}"></label>
  <div class="two"><label>Receipt printer<select name="printer"><option value="phone">Phone print screen</option><option value="bt"${cfg.printer==='bt'?' selected':''}>Bluetooth printer</option></select></label><label>Paper width<select name="paper"><option value="58">58 mm</option><option value="80"${paper()===80?' selected':''}>80 mm</option></select></label></div><button class="main wide">Save settings</button></form>
- <div class="acts"><button data-a="testprint">Print a test receipt</button></div>
+ <div class="acts">${N?`<button data-a="pickprinter">${cfg.btName?'Printer: '+esc(cfg.btName):'Choose Bluetooth printer'}</button>`:''}<button data-a="testprint">Print a test receipt</button></div>
  <h2 style="margin-top:28px">Backup</h2><p class="mute">Everything is stored only on this phone. If the phone is lost or its browser data is cleared, a backup is the only way to get it back. Last backup: ${cfg.lastBackup?when(cfg.lastBackup):'never'}.</p>
  <div class="acts"><button data-a="backup">Save backup</button><button data-a="restore">Restore backup</button><button data-a="csv">Export sales (CSV)</button><button data-a="close">Close</button></div><input type="file" id="rf" accept=".json,application/json" hidden>`)}
-async function giveFile(name,type,text){const f=new File([text],name,{type});
+async function giveFile(name,type,text){if(N)return !!await native('saveFile',name,type,text);const f=new File([text],name,{type});
  if(navigator.canShare?.({files:[f]})&&/Android|iPhone|iPad/i.test(navigator.userAgent)){try{await navigator.share({files:[f]});return true}catch(e){if(e.name==='AbortError')return false}}
  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3);return true}
 async function restore(file){let d;try{d=JSON.parse(await file.text())}catch{return toast('That file is not a backup')}
@@ -162,7 +170,7 @@ function printPhone(s){const el=$('#print'),w=paper();
  <div class="line"><span>${esc(s.method)}</span><span>${s.received!=null?amt(s.received):s.method==='Credit'?(s.paidAt?'Paid':'NOT PAID'):''}</span></div>${s.change?`<div class="line"><span>Change</span><span>${amt(s.change)}</span></div>`:''}<hr><p>${esc(cfg.footer)}</p>`;
  const h=Math.ceil(el.offsetHeight*25.4/96)+4;
  $('#pagesize').textContent=`@page{size:${w}mm ${Math.max(h,w+1)}mm;margin:0}`;
- window.print()}
+ N?N.printPage(w,Math.max(h,w+1)):window.print()}
 // Bluetooth printer: plain ESC/POS text, the language nearly all small receipt printers use.
 function escpos(s){const W=paper()===80?48:32,out=[];
  const plain=t=>String(t).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-').replace(/[^\x20-\x7e]/g,'?');
@@ -183,7 +191,15 @@ async function btConnect(){if(btChar&&btDev?.gatt.connected)return btChar;btChar
  try{const g=await btDev.gatt.connect();
   for(const sv of await g.getPrimaryServices())for(const c of await sv.getCharacteristics())if(c.properties.write||c.properties.writeWithoutResponse)return btChar=c;
   throw 0}catch{try{btDev.gatt.disconnect()}catch{}btDev=null;throw new Error('Could not connect to that printer. Check it is on and nearby. If it keeps failing, choose Phone print screen in Settings.')}}
-async function printBT(s){if(!navigator.bluetooth)throw new Error('This browser cannot use Bluetooth printers. Choose Phone print screen in Settings.');
+const ask=(title,html)=>new Promise(ok=>{const d=$('#ask');d.innerHTML=`<h2>${esc(title)}</h2>${html}<div class="acts"><button value="">Cancel</button></div>`;let v=null;
+ d.onclick=e=>{const b=e.target.closest('button');if(b){v=b.value||null;d.close()}};d.onclose=()=>ok(v);d.showModal()});
+async function choosePrinter(){const list=JSON.parse(await native('printers'));
+ if(!list.length)throw new Error('No paired printer found. Pair the printer in your phone\'s Bluetooth settings first, then come back.');
+ const a=await ask('Choose your printer',list.map(d=>`<button class="row" value="${esc(d.address)}"><b>${esc(d.name)}</b></button>`).join(''));if(!a)return false;
+ cfg={...cfg,btAddr:a,btName:list.find(d=>d.address===a).name};await write(s=>s('meta').put(cfg));return true}
+async function printNative(s){if(!cfg.btAddr&&!await choosePrinter())return;
+ toast('Printing…');await native('printBytes',cfg.btAddr,btoa(String.fromCharCode(...escpos(s))));toast('Sent to printer')}
+async function printBT(s){if(N)return printNative(s);if(!navigator.bluetooth)throw new Error('This browser cannot use Bluetooth printers. Choose Phone print screen in Settings.');
  const c=await btConnect(),d=escpos(s);let size=180;toast('Printing…');
  for(let i=0;i<d.length;){const part=d.slice(i,i+size);
   try{if(c.properties.write)await c.writeValueWithResponse(part);else{await c.writeValueWithoutResponse(part);await new Promise(r=>setTimeout(r,30))}i+=part.length}
@@ -244,8 +260,9 @@ const A={
  new(){productForm()},edit(e){productForm(byId(e.dataset.id))},
  async del(e){const p=byId(e.dataset.id);if(!await confirmBox('Delete product?',`${p.name} will be removed. Past sales stay in your records.`,'Delete'))return;await write(s=>s('products').delete(p.id));products=products.filter(x=>x!==p);cart=cart.filter(l=>l.id!==p.id);saveCart();closeSheet();render()},
  receipt(e){receipt(sales.find(s=>s.id===e.dataset.id))},
- async share(e){const text=receiptText(sales.find(s=>s.id===e.dataset.id));try{if(navigator.share)await navigator.share({text});else{await navigator.clipboard.writeText(text);toast('Receipt copied')}}catch(x){if(x.name!=='AbortError')toast('Could not share the receipt')}},
+ async share(e){const text=receiptText(sales.find(s=>s.id===e.dataset.id));try{if(N)N.share(text);else if(navigator.share)await navigator.share({text});else{await navigator.clipboard.writeText(text);toast('Receipt copied')}}catch(x){if(x.name!=='AbortError')toast('Could not share the receipt')}},
  print(e){return printReceipt(sales.find(s=>s.id===e.dataset.id))},
+ async pickprinter(){if(await choosePrinter()){cfg={...cfg,printer:'bt'};await write(s=>s('meta').put(cfg));settings();toast('Printer chosen')}},
  testprint(){const f=new FormData($('#sf'));cfg={...cfg,printer:f.get('printer'),paper:f.get('paper')};write(s=>s('meta').put(cfg)).catch(oops);
   return printReceipt({no:0,at:Date.now(),items:[{name:'Test item',qty:2,price:1500}],discount:0,total:3000,method:'Cash',received:5000,change:2000})},
  async paid(e){const i=sales.findIndex(s=>s.id===e.dataset.id),n={...sales[i],paidAt:Date.now()};await write(s=>s('sales').put(n));sales[i]=n;render();receipt(n);toast('Marked as paid')},
@@ -256,7 +273,7 @@ const A={
  restore(){$('#rf').click()},
  csv(){giveFile(`sales-${dayKey(Date.now())}.csv`,'text/csv',csv())}
 };
-const oops=e=>toast('Not saved: '+(e?.message||'storage error'));
+const oops=e=>toast(e?.message||'That did not work. Try again.');
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
  if(b.dataset.tab){tab=b.dataset.tab;q='';render();scrollTo(0,0)}else if(b.dataset.r){range=b.dataset.r;render()}else if(b.dataset.f){filter=b.dataset.f;render()}
  else if(A[b.dataset.a])Promise.resolve(A[b.dataset.a](b)).catch(oops)});
@@ -271,4 +288,4 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&!$('#scan'
 
 (async()=>{try{db=await openDB();await load();try{cart=(JSON.parse(localStorage.getItem('cart'))||[]).filter(l=>byId(l.id))}catch{}render();navigator.storage?.persist?.()}
  catch(e){$('#view').innerHTML='<p class="bad">This browser is not letting the app store data. Turn off private browsing and open it again.</p>'}
- if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})})();
+ if(!N&&'serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})})();

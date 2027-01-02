@@ -1,0 +1,49 @@
+name: Build Android APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: android-apk
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.11.1 }
+      - run: npm ci && npm run build
+      - name: Build test APK
+        run: gradle -p android assembleDebug --console=plain
+      - name: Open the app on a virtual phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: bash android/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: test-screens, path: screens, if-no-files-found: ignore }
+      - name: Build signed APK
+        if: env.SIGNING_PASSWORD != ''
+        run: |
+          gradle -p android assembleRelease --console=plain
+          cp android/app/build/outputs/apk/release/app-release.apk ShopTill.apk
+          "$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs ShopTill.apk
+      - name: Publish for download
+        if: env.SIGNING_PASSWORD != ''
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "v1.0.${BUILD_NUMBER}" ShopTill.apk --target "$GITHUB_SHA" --title "Shop Till 1.0.${BUILD_NUMBER}" --notes "Download ShopTill.apk below and open it on your Android phone. Updates install over the old version and keep your records."
+      - name: Explain missing password
+        if: env.SIGNING_PASSWORD == ''
+        run: echo "::warning::The app builds, but no APK was published. Add the SIGNING_PASSWORD secret, then run this again."

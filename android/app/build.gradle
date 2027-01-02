@@ -1,0 +1,38 @@
+plugins { id 'com.android.application' }
+
+def signingPassword = System.getenv('SIGNING_PASSWORD')
+def build = (System.getenv('BUILD_NUMBER') ?: '1').toInteger()
+
+android {
+    namespace 'io.github.ivanroberts738.shoptill'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'io.github.ivanroberts738.shoptill'
+        minSdk 24
+        targetSdk 34
+        versionCode build
+        versionName "1.0.${build}"
+    }
+    signingConfigs {
+        release {
+            storeFile file('../signing.p12')
+            storeType 'PKCS12'
+            storePassword signingPassword
+            keyAlias 'shoptill'
+            keyPassword signingPassword
+        }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { checkReleaseBuilds false }
+}
+
+// The finished web app (made by "npm run build") is packed inside the APK.
+def copyWeb = tasks.register('copyWeb', Copy) {
+    from '../../dist'
+    exclude 'sw.js'
+    into 'src/main/assets/www'
+}
+preBuild.dependsOn copyWeb
+
+dependencies { implementation 'androidx.webkit:webkit:1.12.1' }

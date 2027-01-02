@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:statusBarColor">#14110F</item>
+        <item name="android:navigationBarColor">#14110F</item>
+        <item name="android:isLightTheme" tools:targetApi="29">true</item>
+    </style>
+    <color name="page">#FFFFFF</color>
+</resources>
